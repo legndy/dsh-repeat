@@ -1,0 +1,31 @@
+# @local/tool-ledger-guard bundle layer: mounted by `dsh plugin add` or
+# plugin_manager install_bundle — a profile receives the insert row below on
+# install and can still disable it by id from its own cordis.patch.yml.
+#
+# The row must declare inject explicitly (case #299-#304 lesson): optional
+# services are unreachable from a plugin fiber's scope unless the row names
+# them, and a silent-start race hides the failure. 'tools' is the hard
+# dependency the module exports; 'systemPrompt' feeds the v3 TURN_END protocol
+# section registration. After touching this file, remount (reinstall or touch
+# the profile patch) — modules load once per process.
+# v3.5.0 — the settings page needs to know whether TLG_V3 / TLG_DISABLE were
+# in force at boot, and the browser cannot read host env vars. These volatile
+# facts are boot-time `__jsExpr` expressions owned by THIS row (the inherited
+# layer): envLockV3 / envLockDisable are the two booleans, envV3Mode carries
+# the TLG_V3 VALUE itself ('' when unset) so the page can derive dependency
+# display from the effective mode instead of the config-layer mirror. The
+# loader interpolates them before schema validation at every activation, and
+# settings writes never touch the inherited layer, so they keep tracking the
+# environment across upgrades and form edits. They are diagnostics — do not
+# override them by hand.
+- insert:
+    - id: tool-ledger-guard
+      name: '@local/tool-ledger-guard'
+      inject: [tools, systemPrompt]
+      config:
+        envLockV3:
+          __jsExpr: "['off', 'shadow', 'active'].includes(String(process.env.TLG_V3 ?? '').trim().toLowerCase())"
+        envV3Mode:
+          __jsExpr: "['off', 'shadow', 'active'].includes(String(process.env.TLG_V3 ?? '').trim().toLowerCase()) ? String(process.env.TLG_V3 ?? '').trim().toLowerCase() : ''"
+        envLockDisable:
+          __jsExpr: "process.env.TLG_DISABLE === '1'"

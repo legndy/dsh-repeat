@@ -12,8 +12,8 @@
 //   3. 区域哈希 epoch 戳 —— pre-patch 区域 md5 等于 v0.2.2-rc.5 基线 → 干净；
 //      不等但锚点+断言全过 → 照打，但打 DRIFT-WARNING 并 dump 补丁后区域（漂移不静默通过）
 //   4. 任何 ABORT 前 dump 锚点周边区域原文 —— 让下一个维护者直接看到漂移形态
-//   5. 行为真值源在本 skill 之外：tests/hotfix-verify.test.mjs（避免双真相源），
-//      活体验收 = 重启后 ≥25 行大读取内联到达
+//   5. 行为验收只在真实 DSH 安装树上做（本 skill 不复制行为测试，避免双真相源）：
+//      重启后 ≥25 行大读取内联到达
 // 语义：幂等（检测 dsh-pairing-hotfix 标记）；写盘前自动备份 .bak-hotfix-<ts>。
 import fs from "node:fs";
 import crypto from "node:crypto";
@@ -144,4 +144,4 @@ if (!pristine) {
   const e = Math.min(lines.length, idx + 20);
   console.log("--- 补丁后区域 ---\n" + lines.slice(s, e).map((l, i) => `${String(s + i + 1).padStart(5)}: ${l}`).join("\n"));
 }
-console.log("NEXT: node --check <target>; 重启 DSH 使补丁生效; 行为验收跑 tests/hotfix-verify.test.mjs");
+console.log("NEXT: node --check <target>; 重启 DSH 使补丁生效; 行为验收：重启后一次 ≥25 行读取正文内联到达");

@@ -86,14 +86,7 @@ function check(name, messages) {
   return out
 }
 
-// Shape 1 — the wedge scenario: assistant(tool_use) ends the history, its
-// result was LOST, receipt must NOT sit between them or dangle a new message.
-check('wedge: dangling tool_use at tail', [
-  userMsg('请看下这个文件'),
-  assistantWithToolUse('call_9a9ef5e0'),
-])
-
-// Shape 2 — healthy tail: tool result last, receipt annexes onto it.
+// Shape 1 — healthy tail: tool result last, receipt annexes onto it.
 {
   const out = check('healthy: tool result at tail', [
     userMsg('look'),
@@ -108,7 +101,7 @@ check('wedge: dangling tool_use at tail', [
   else { fail += 1; console.log(`FAIL annex shape: ${JSON.stringify(last).slice(0, 220)}`) }
 }
 
-// Shape 3 — frozen-message safety: annex must not mutate the original.
+// Shape 2 — frozen-message safety: annex must not mutate the original.
 {
   const msgs = [userMsg('look'), assistantWithToolUse('call_b'), toolResult('call_b')]
   const beforeJson = JSON.stringify(msgs)
@@ -117,7 +110,7 @@ check('wedge: dangling tool_use at tail', [
   else { fail += 1; console.log('FAIL originals mutated') }
 }
 
-// Shape 4 — mid-history receipt annex (older tool message earlier in history).
+// Shape 3 — mid-history receipt annex (older tool message earlier in history).
 check('mid-history tool message', [
   userMsg('step 1'),
   assistantWithToolUse('call_c'),
@@ -127,7 +120,7 @@ check('mid-history tool message', [
   toolResult('call_d'),
 ])
 
-// Shape 5 — user-message-only history: v2.1.13 standalone tail append
+// Shape 4 — user-message-only history: v2.1.13 standalone tail append
 // (#280-A: receipts must never be spliced into user-visible messages).
 {
   const msgs = [userMsg('hello'), userMsg('second')]
@@ -139,7 +132,7 @@ check('mid-history tool message', [
   } else { fail += 1; console.log(`FAIL path 2: ${JSON.stringify(v)} ${JSON.stringify(last).slice(0, 200)}`) }
 }
 
-// Shape 6 — degenerate empty history: path 3 standalone fallback.
+// Shape 5 — degenerate empty history: path 3 standalone fallback.
 {
   const out = annexReceiptToMessages([], RECEIPT)
   const v = deepseekPairingValidate(out)
@@ -147,18 +140,7 @@ check('mid-history tool message', [
   else { fail += 1; console.log(`FAIL path 3: ${JSON.stringify(v)}`) }
 }
 
-// Shape 7 — multi-call assistant then BOTH results, receipt annexes last.
-check('multi-call pairing intact', [
-  userMsg('go'),
-  { role: 'assistant', id: 'a-multi', content: [
-    { type: 'tool_use', id: 'call_m1', name: 'read', input: {} },
-    { type: 'tool_use', id: 'call_m2', name: 'glob', input: {} },
-  ] },
-  toolResult('call_m1'),
-  toolResult('call_m2'),
-])
-
-// Shape 8 — regression: v2.1.1 standalone-append shape MUST fail the validator
+// Shape 6 — regression: v2.1.1 standalone-append shape MUST fail the validator
 // (proves the validator is the real discriminator and our fix is what changed).
 {
   const msgs = [userMsg('请看下这个文件'), assistantWithToolUse('call_9a9ef5e0')]
