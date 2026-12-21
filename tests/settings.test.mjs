@@ -774,8 +774,8 @@ section('S8: package declaration and boot-time env facts')
         else process.env.DGS_DISABLE = prevOff
       }
     })())
-  check('version bumped to 3.8.0 for the turn_end completion tool',
-    pkg.version === '3.8.0' && pkg.description.includes('TURN_END'))
+  check('version bumped to 3.9.0 for the deterministic recovery closing (turn_end routed by the recovery text)',
+    pkg.version === '3.9.0' && pkg.description.includes('TURN_END'))
 }
 
 // ---------------------------------------------------------------------------

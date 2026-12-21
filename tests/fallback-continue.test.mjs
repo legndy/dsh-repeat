@@ -332,6 +332,14 @@ section('F3b: the turn_end tool is an alternative closing channel (completion ar
     && r2.out.every((chunk, at) => JSON.stringify(chunk) === JSON.stringify(incomplete[at]))
     && ctx.logs.some(line => line.includes('honoring declared completion') && line.includes('no injection')))
 
+  // A re-delivered attempt of the SAME honored step must not be judged again:
+  // the arm is already consumed, so a second verdict would wrongly inject.
+  const r2b = await runFallback(ctx, loopRequest(), incomplete)
+  check('the SAME honored step re-delivered: the judgedSteps mark prevents a second verdict (no injection)',
+    r2b.error === undefined && r2b.out.length === incomplete.length
+    && r2b.out.every((chunk, at) => JSON.stringify(chunk) === JSON.stringify(incomplete[at]))
+    && !ctx.logs.some(line => line.includes('fallback: injected') && line.includes('turn=20 step=2)')))
+
   await recordStep(ctx, { turn: 20, step: 3 })
   const r3 = await runFallback(ctx, loopRequest(), incomplete)
   check('the arm is consumed: a later incomplete step injects normally again (1/3)',

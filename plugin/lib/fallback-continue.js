@@ -67,7 +67,7 @@
  * @module plugin/lib/fallback-continue
  */
 
-import { V3_TURN_END_MARKER, endsWithClosingMarker } from './turn-end.js'
+import { endsWithClosingMarker } from './turn-end.js'
 
 /** The dedicated, side-effect-free recovery tool declared in every request. */
 export const RECOVERY_TOOL_NAME = 'turn_continue'
@@ -83,7 +83,9 @@ export const RECOVERY_RESULT_MARKER = '[dgs-continue-turn]'
  * models whose text sampling of the marker can fail (e.g. when the marker
  * sequence is heavily "mentioned" by the surrounding conversation). Tool
  * calls run through the function-calling pathway and are unaffected by that
- * failure mode, so the protocol offers this as an equally valid closing.
+ * failure mode, so the recovery protocol routes here deterministically.
+ * The system prompt deliberately never teaches this tool — the recovery text
+ * is its only legitimate caller, which keeps spontaneous (early) calls out.
  */
 export const TURN_END_TOOL_NAME = 'turn_end'
 
@@ -151,25 +153,28 @@ export const RECOVERY_TOOL_DESCRIPTION =
  * action; the tool itself does nothing else.
  */
 export const TURN_END_TOOL_DESCRIPTION =
-  'Turn-completion channel of the closing protocol: call this tool (no arguments) when you plan to end the turn and printing the closing marker is not possible. It records the completion; the turn ends with it.'
+  'Turn-completion channel of the closing protocol, used after a continuation notice. Call it with no arguments, then simply stop: the next plain closure (brief text or nothing) completes the turn. It performs no other action and changes no state.'
 
 /**
- * The FIXED three-layer protocol text carried by the recovery tool's result:
- * (1) the previous output did not end with the turn-end marker; (2) do NOT
- * call turn_continue directly; (3) if the work is complete, print the marker
- * alone on its own final line, as plain text (never backtick-wrapped — some
- * models copy the code formatting from protocol documents); (4) if tools are
- * still needed, emit the needed calls directly, batching allowed.
+ * The FIXED recovery protocol text carried by the recovery tool's result.
+ * The marker-retry wording is retired: live sessions showed the recovery
+ * loop's marker re-prints failing again and again (meta-topic pollution
+ * deepens with every injected mention), so the recovery path now routes to
+ * the turn_end tool deterministically — (1) the previous output was already
+ * delivered in full and must not be redone, extended, or investigated;
+ * (2) do NOT call turn_continue directly; (3) close by calling turn_end,
+ * not by re-printing the marker; (4) after its result, simply stop;
+ * (5) genuinely new work goes through directly emitted tool calls.
  * Wording freeze (docs spec): no "try again", no gateway/retry/attempt/
  * fallback counting, no infrastructure fault nouns.
  */
 export function recoveryProtocolText() {
   return [
-    'Protocol reminder: the previous output ended without a valid closing — it did not end with the turn-end marker.',
-    `Do NOT call ${RECOVERY_TOOL_NAME} directly.`,
-    `If the work is complete, print ${V3_TURN_END_MARKER} alone on its own final line, as plain text — never wrapped in backticks or code formatting.`,
-    `If printing the marker fails, call the ${TURN_END_TOOL_NAME} tool instead (no arguments) — it is an equally valid ending.`,
-    'If tools are still needed, emit the required tool calls directly now; several calls may be emitted together in one batch.',
+    'Protocol notice: the previous output was already delivered to the user in full; it only lacked the closing handshake.',
+    `Do NOT call ${RECOVERY_TOOL_NAME} directly, and do not redo, extend, re-answer, or investigate the previous output.`,
+    `Close the turn now: call the ${TURN_END_TOOL_NAME} tool (no arguments). Do not re-print the closing marker in this step.`,
+    'After its result, simply stop — ending with plain text or nothing at all completes the turn; the marker is not needed.',
+    'If genuinely new work is required, emit the needed tool calls directly instead; several calls may be emitted together in one batch.',
   ].join(' ')
 }
 
@@ -229,7 +234,7 @@ export function buildTurnEndToolDefinition() {
         additionalProperties: false,
       },
       render() {
-        return [{ type: 'text', text: 'Turn completion recorded. Do not repeat this call; if tools are still needed, emit them directly.' }]
+        return [{ type: 'text', text: 'Turn completion recorded. Now simply stop — end this step with plain text or nothing at all; the closing marker is not needed. If tools are still needed for new work, emit them directly.' }]
       },
     },
   }
@@ -370,19 +375,6 @@ export async function* wrapStreamForFallback(inner, env) {
     if (env.signal?.aborted === true) return // user cancel/abort: never injected
     const finishKind = finishChunk?.reason?.kind
     if (finishKind === 'error' || finishKind === 'aborted') return // DSH retry path
-    if (realTurnEndCall && !String(env.sessionId).startsWith('')) {
-      // The model closed via the completion TOOL: arm the shard so the next
-      // step's plain closure is honored as a healthy stop (the model cannot
-      // re-print a marker it never could sample). Runs BEFORE the verdict
-      // gate: a turn_end step is a real-tool-call step and would otherwise
-      // exit as healthy without ever arming the completion channel.
-      const shard = state?.fallbackSessions?.get(env.sessionId)
-      if (shard !== undefined) {
-        shard.completionArmed = true
-        touchFallbackSession(state, env.sessionId)
-        log('info', `turn-end: completion declared via ${TURN_END_TOOL_NAME} (turn=${shard.turn} step=${shard.step}) — the next plain closure ends the turn`)
-      }
-    }
     const verdict = judgeStepClosure({
       finishKind,
       sawFinish,
@@ -418,8 +410,12 @@ export async function* wrapStreamForFallback(inner, env) {
       // The previous step declared completion via the turn_end tool: this
       // step's plain closure IS the model's way of finishing — honor it as a
       // healthy stop (no injection, no budget error), consume the arm, and
-      // let DSH's native loop end the turn.
+      // let DSH's native loop end the turn. Marking the step judged keeps a
+      // re-delivered attempt of the SAME step from being judged again: the
+      // arm is already consumed, so a second verdict here would wrongly
+      // inject a continuation after an accepted healthy stop.
       shard.completionArmed = false
+      shard.judgedSteps.add(shard.step)
       log('info', `turn-end: honoring declared completion — plain closure accepted as a healthy stop (turn=${shard.turn} step=${shard.step}; no injection)`)
       return
     }
