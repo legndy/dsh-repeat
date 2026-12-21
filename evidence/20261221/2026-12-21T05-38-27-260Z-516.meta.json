@@ -1,0 +1,31 @@
+{
+ "id": "2026-12-21T05-38-27-260Z-516",
+ "time": "2026-12-21T05:38:27.263Z",
+ "method": "POST",
+ "url": "/v1/messages?beta=true",
+ "headers": {
+  "host": "127.0.0.1:4000",
+  "connection": "keep-alive",
+  "x-stainless-retry-count": "0",
+  "x-stainless-timeout": "600",
+  "x-stainless-lang": "js",
+  "x-stainless-package-version": "0.129.0",
+  "x-stainless-os": "Windows",
+  "x-stainless-arch": "x64",
+  "x-stainless-runtime": "node",
+  "x-stainless-runtime-version": "v24.18.0",
+  "anthropic-version": "2023-06-01",
+  "x-api-key": "[REDACTED]",
+  "accept": "application/json",
+  "anthropic-dangerous-direct-browser-access": "true",
+  "user-agent": "deepseek-harness/0.3.0-rc.4 (+https://github.com/deepseek-ai/deepseek-harness) dsh-profile/web",
+  "content-type": "application/json",
+  "anthropic-beta": "interleaved-thinking-2025-05-14",
+  "accept-language": "*",
+  "sec-fetch-mode": "cors",
+  "accept-encoding": "gzip, deflate",
+  "content-length": "902676"
+ },
+ "reqBytes": 902676,
+ "reqMentions": 135
+}

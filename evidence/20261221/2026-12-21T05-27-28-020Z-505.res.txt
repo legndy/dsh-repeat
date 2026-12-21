@@ -1,0 +1,18 @@
+event: message_start
+data: {"type": "message_start", "message": {"id": "msg_67fc2165-9949-42d4-b3f2-712070f56838", "type": "message", "role": "assistant", "content": [], "model": "glm-5.3-flash", "stop_reason": null, "stop_sequence": null, "usage": {"input_tokens": 0, "output_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}}}
+
+event: content_block_start
+data: {"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "call_9fcf1d3427654be1bd5573a8", "name": "pwsh", "input": {}}}
+
+event: content_block_delta
+data: {"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": "{\"command\":\"$log = 'C:\\\\Users\\\\ZhaoHan.Xue\\\\.dsh\\\\logs\\\\dsh-gateway-stabilizer.log'\\n\\\"=== total lines now ===\\\"\\n(Get-Content $log).Count\\n\\\"\\\"\\n\\\"=== all turn=2 / turn_end / turn-1 events ===\\\"\\nSelect-String -Path $log -Pattern 'turn=2 |dgs-continue-2-|completion declared|honoring declared|turn=1\\\\)|marker-compliant stop \\\\(turn=1\\\\)|clean stop' | ForEach-Object { $_.Line }\\n\\\"\\\"\\n\\\"=== last 15 lines (current state) ===\\\"\\nGet-Content $log -Tail 15\",\"description\":\"Extract turn-2 event trail from stabilizer log\",\"timeoutMs\":60000}"}}
+
+event: content_block_stop
+data: {"type": "content_block_stop", "index": 0}
+
+event: message_delta
+data: {"type": "message_delta", "delta": {"stop_reason": "tool_use", "stop_sequence": null}, "usage": {"input_tokens": 8419, "output_tokens": 171, "cache_read_input_tokens": 133184}}
+
+event: message_stop
+data: {"type": "message_stop"}
+

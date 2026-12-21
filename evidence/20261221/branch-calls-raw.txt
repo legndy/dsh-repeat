@@ -1,0 +1,17 @@
+checkout -b calls found: 2
+
+==========================================================================
+call 1: ts=2026-12-21T01:11:35.378Z (1797815495378)
+turn=26 step=31 callId=call_0fea8c44d7fa437dac234b06 tool=pwsh
+--- FULL ARGUMENTS ---
+{"command":"wsl bash -c 'cd /mnt/d/bst/方案/问题分析/6v/dsh-repeat && git checkout -b fix/turn-end-marker-backtick && git add -A && git -c user.name=legndy -c user.email=legndy@users.noreply.github.com commit -m \"fix: accept backtick-wrapped turn-end markers and stop teaching the backtick form\n\nReal-world incident (bstai/glm-5.3-flash, 2026-12-21): a model emitted\nthe marker wrapped in inline-code backticks as its closing, copied\nliterally from the protocol section that showed the marker as code.\nThe exact-match judge correctly rejected it, the fallback injected\nturn_continue 3 times, and the turn ended with a budget-exhausted\nerror while the model kept re-emitting the same backticked form.\n\n- prompt: the protocol section no longer renders the marker as inline\n  code, and states explicitly that the marker must be plain text\n- stripper: accept a trailing backtick-wrapped marker as a valid close\n  (held across deltas like the bare form, stripped at block-end/finish)\n- judge: hasClosingTurnEndMarker accepts the wrapped variant; recovery\n  protocol text names the plain-text requirement\n- tests: +6 checks (wrapped close, wrapped split, inline mention still\n  injected); suites 217 + 7 + 75 + 84 all green\n- version: 3.7.1\" && git log --oneline -2 && git status --short | head'","description":"Create branch and commit the fix"}
+==========================================================================
+call 2: ts=2026-12-21T01:11:49.814Z (1797815509814)
+turn=26 step=32 callId=call_f4ea49e2f770438c8efc4469 tool=pwsh
+--- FULL ARGUMENTS ---
+{"command":"wsl bash -c 'cd /mnt/d/bst/方案/问题分析/6v/dsh-repeat && git checkout -b fix/turn-end-marker-backtick && git add -A && git -c user.name=\"legndy\" -c user.email=\"legndy@users.noreply.github.com\" commit -m \"fix: accept backtick-wrapped turn-end markers and stop teaching the backtick form\" -m \"Real-world incident (bstai/glm-5.3-flash, 2026-12-21): a model emitted the closing marker wrapped in inline-code backticks, copied literally from the protocol section that showed the marker as code. The exact-match judge correctly rejected it, the fallback injected turn_continue 3 times, and the turn ended with a budget-exhausted error while the model kept re-emitting the same wrapped form.\" -m \"- prompt: the protocol section no longer renders the marker as inline code, and states explicitly that the marker must be plain text\n- stripper: accept a trailing backtick-wrapped marker as a valid close (held across deltas like the bare form, stripped at block-end/finish)\n- judge: hasClosingTurnEndMarker accepts the wrapped variant; recovery protocol text names the plain-text requirement\n- tests: +6 checks (wrapped close, wrapped split, inline mention still not a closing); suites 217+7+75+84 all green\n- version: 3.7.1\"'","description":"Create branch and commit the fix"}
+==========================================================================
+BYTE-IDENTICAL arguments: false
+first diff at char 143:
+  A: …/turn-end-marker-backtick && git add -A && git -c user.name=legndy -c user.email=legndy@users.noreply.github.com commit -m \"fix: accept bac
+  B: …/turn-end-marker-backtick && git add -A && git -c user.name=\"legndy\" -c user.email=\"legndy@users.noreply.github.com\" commit -m \"fix: ac
