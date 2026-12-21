@@ -24,7 +24,7 @@
 
 ### 2. `<<<TURN_END>>>` 协议 + `turn_continue` 兜底
 
-- **封条常驻**：系统提示词注册 `<<<TURN_END>>>` 收尾约定（计划收手才发），`llm/stream` 跨 chunk 剥除标记，`agent/turn-stopping` 只记录遵从率，不向会话注入 `user`-role steer。
+- **封条常驻**：系统提示词注册 `<<<TURN_END>>>` 收尾约定（计划收手才发），`llm/stream` 跨 chunk 剥除标记，`agent/turn-stopping` 只记录遵从率，不向会话注入 `user`-role steer。剥除与判定接受反引号包裹一层的变体结尾；协议文案只展示裸标记，避免字面模型照抄文档里的代码格式（真实案例：glm 系按提示词原样输出了带反引号的标记，连续 3 步判残缺耗尽预算）。
 - **残缺续走（兼容折中）**：步收口明确残缺——无工具调用且无 `TURN_END`（含纯 thinking / 空收尾）、结束原因声称有调用但装配结果没有——在输出流收口、assistant 消息提交前合成一次专用恢复工具 `turn_continue` 调用；DSH 按真实模型动作执行，工具结果以固定三层中性协议文案回到下一请求。正常工具调用、带 END、用户取消、error/aborted 收口，以及显式 `max-tokens` 截断（交还 DSH 原生粘性上限语义，绝不覆写为 `stop`）均不触发。
 - **护栏隔离与动态开关**：`turn_continue` 硬隔离于所有按工具名筛选的护栏之外；`fallbackContinue` 开关（默认 `true`）双向热生效，关闭即注销工具声明与注入，打开即重新注册；结构性前提（协议段服务或 `llm/stream` 剥除器不可用）损坏时如实 warn 降级，注册/注销失败按微任务 → 后续 pre-step 自动重试。
 - **预算与状态**：只计插件注入的 fallback（`fallbackMaxPerTurn` 默认 3/回合），按会话分片存于有界 LRU 表（512 会话，新回合立即清旧预算，无定时器、无整表清空）。耗尽后不再注入，下一残缺步以 DSH error 收场交操作者。

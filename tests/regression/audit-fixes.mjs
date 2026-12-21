@@ -265,6 +265,15 @@ section('Audit: streams, turn-end isolation, volatile guards')
   check('wrapStreamForMarker drops trailing marker in delta-only stream before finish',
     recDeltaOnlyTail.hadMarker === true && deltaOnlyTailText === 'Done.\n')
 
+  const recTickClose = { hadMarker: false, hadToolCall: false }
+  const tickCloseRun = await drain(wrapStreamForMarker((async function* () {
+    yield { type: 'text-delta', index: 0, text: 'Done.\n`<<<TURN_END>>>`' }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  })(), recTickClose))
+  const tickCloseText = tickCloseRun.out.filter((c) => c.type === 'text-delta').map((c) => c.text).join('')
+  check('wrapStreamForMarker strips trailing backtick-wrapped marker in delta-only stream',
+    recTickClose.hadMarker === true && tickCloseText === 'Done.\n')
+
   const recMismatch = { hadMarker: false, hadToolCall: false }
   const mismatchRun = await drain(wrapStreamForMarker((async function* () {
     yield { type: 'text-delta', index: 0, text: 'foo <<<TURN_END>>>' }

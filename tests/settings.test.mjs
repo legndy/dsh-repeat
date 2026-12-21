@@ -770,8 +770,8 @@ section('S8: package declaration and boot-time env facts')
         else process.env.DGS_DISABLE = prevOff
       }
     })())
-  check('version bumped to 3.7.0 for single-mode simplification',
-    pkg.version === '3.7.0' && pkg.description.includes('TURN_END'))
+  check('version bumped to 3.7.1 for backtick-wrapped marker-close leniency',
+    pkg.version === '3.7.1' && pkg.description.includes('TURN_END'))
 }
 
 // ---------------------------------------------------------------------------

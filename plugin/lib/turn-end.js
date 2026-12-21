@@ -8,17 +8,38 @@ const V3_MARKER = V3_TURN_END_MARKER
 
 export const V3_SECTION_TEXT = [
   '### Turn-end protocol',
-  '- When you plan to END this turn without any further tool call, your reply MUST end with a final line containing exactly `<<<TURN_END>>>`.',
+  '- When you plan to END this turn without any further tool call, your reply MUST end with a final line containing exactly <<<TURN_END>>>.',
+  '- Output the marker as plain text only; never wrap it in backticks, quotes, or any other code formatting.',
   '- When you plan to call a tool, do NOT emit the marker.',
   '- The marker is machine-readable, stripped before the user sees it, and only means "this turn is complete".',
 ].join('\n')
 
-/** Remove one trailing marker (plus any trailing whitespace after it). */
+/** The same marker wrapped once in backticks: a closing form some models
+ * copy literally from documents that show the marker as inline code. */
+const PAIRED_MARKER = '`' + V3_MARKER + '`'
+
+/** Length of the valid closing at the end of a whitespace-trimmed tail:
+ * the bare marker, or the backtick-wrapped variant. 0 when neither. */
+function tailCloseLength(trimmedEnd) {
+  if (trimmedEnd.endsWith(V3_MARKER)) return V3_MARKER.length
+  if (trimmedEnd.endsWith(PAIRED_MARKER)) return PAIRED_MARKER.length
+  return 0
+}
+
+/** Whether a full text ends with a valid closing marker (bare or wrapped). */
+export function endsWithClosingMarker(text) {
+  if (typeof text !== 'string') return false
+  return tailCloseLength(text.trimEnd()) > 0
+}
+
+/** Remove one trailing closing marker (bare or backtick-wrapped, plus any
+ * trailing whitespace after it). */
 function stripTrailingMarker(text) {
   if (typeof text !== 'string') return text
   const trimmedEnd = text.trimEnd()
-  if (!trimmedEnd.endsWith(V3_MARKER)) return text
-  return trimmedEnd.slice(0, trimmedEnd.length - V3_MARKER.length)
+  const closeLen = tailCloseLength(trimmedEnd)
+  if (closeLen === 0) return text
+  return trimmedEnd.slice(0, trimmedEnd.length - closeLen)
 }
 
 /**
@@ -28,20 +49,32 @@ function stripTrailingMarker(text) {
  */
 function splitSafePrefix(buffer) {
   if (!buffer) return { emit: '', hold: '', markerAtTail: false }
-  const at = buffer.lastIndexOf(V3_MARKER)
-  if (at !== -1 && /^\s*$/.test(buffer.slice(at + V3_MARKER.length))) {
+  const at = buffer.lastIndexOf(PAIRED_MARKER)
+  if (at !== -1 && /^\s*$/.test(buffer.slice(at + PAIRED_MARKER.length))) {
     return {
       emit: buffer.slice(0, at),
       hold: buffer.slice(at),
       markerAtTail: true,
     }
   }
-  const maxPrefix = Math.min(buffer.length, V3_MARKER.length - 1)
+  const bareAt = buffer.lastIndexOf(V3_MARKER)
+  if (bareAt !== -1 && /^\s*$/.test(buffer.slice(bareAt + V3_MARKER.length))) {
+    return {
+      emit: buffer.slice(0, bareAt),
+      hold: buffer.slice(bareAt),
+      markerAtTail: true,
+    }
+  }
+  // Partial holds: any nonempty suffix that could still grow into a closing
+  // (a bare-marker prefix, or a backtick-wrapped prefix including the leading
+  // backtick and the awaited closing backtick).
+  const maxPrefix = Math.min(buffer.length, PAIRED_MARKER.length - 1)
   for (let len = maxPrefix; len >= 1; len--) {
-    if (V3_MARKER.startsWith(buffer.slice(buffer.length - len))) {
+    const tail = buffer.slice(buffer.length - len)
+    if (PAIRED_MARKER.startsWith(tail) || V3_MARKER.startsWith(tail)) {
       return {
         emit: buffer.slice(0, buffer.length - len),
-        hold: buffer.slice(buffer.length - len),
+        hold: tail,
         markerAtTail: false,
       }
     }
@@ -94,7 +127,7 @@ export async function* wrapStreamForMarker(inner, record) {
       const held = holds.get(chunk.index)
       holds.delete(chunk.index)
       const full = typeof chunk.block.text === 'string' ? chunk.block.text : ''
-      const fullEndsWithMarker = full.trimEnd().endsWith(V3_MARKER)
+      const fullEndsWithMarker = endsWithClosingMarker(full)
       const clean = fullEndsWithMarker ? stripTrailingMarker(full) : full
       if (held) {
         let cleanHeld = fullEndsWithMarker ? stripTrailingMarker(held) : held
@@ -103,8 +136,9 @@ export async function* wrapStreamForMarker(inner, record) {
           // delta stream only delivered a partial suffix of it, drop that
           // trailing marker prefix before emitting.
           const trimmed = cleanHeld.trimEnd()
-          for (let len = Math.min(trimmed.length, V3_MARKER.length - 1); len >= 1; len--) {
-            if (V3_MARKER.startsWith(trimmed.slice(trimmed.length - len))) {
+          for (let len = Math.min(trimmed.length, PAIRED_MARKER.length - 1); len >= 1; len--) {
+            const tail = trimmed.slice(trimmed.length - len)
+            if (PAIRED_MARKER.startsWith(tail) || V3_MARKER.startsWith(tail)) {
               cleanHeld = trimmed.slice(0, trimmed.length - len)
               break
             }

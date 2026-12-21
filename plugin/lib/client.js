@@ -1,4 +1,4 @@
-/* @local/dsh-gateway-stabilizer — 设置页客户端半侧（v3.7.0）。
+/* @local/dsh-gateway-stabilizer — 设置页客户端半侧（v3.7.1）。
  *
  * 手写、免构建、零新增运行时依赖的 DSH client 模块：lazy-CJS factory 格式
  * （注册进 window.__ModuleLoader__，页面按需物化），React 取自 DSH 共享模块

@@ -227,6 +227,8 @@ section('F2: healthy shapes never trigger')
     ['marker-compliant stop', record => record, [text(0, 'All done.'), textEnd(0, 'All done.\n<<<TURN_END>>>'), stop()]],
     ['real tool call, no marker', record => record, [...realToolCall(0, 'call-real-1'), stop()]],
     ['marker split across deltas', record => record, [text(0, 'done <<'), text(0, '<TURN_END>>>'), stop()]],
+    ['backtick-wrapped marker close', record => record, [text(0, 'All done.'), textEnd(0, 'All done.\n`<<<TURN_END>>>`'), stop()]],
+    ['backtick-wrapped marker split across deltas', record => record, [text(0, 'done `<<<'), text(0, 'TURN_END>>>`'), stop()]],
   ]
   let stepNo = 0
   for (const [label, , chunks] of cases) {
@@ -483,6 +485,39 @@ section('F7: v3 stripper wraps the fallback wrapper; both behaviors intact')
     composedSplit.error === undefined
     && !splitDeltas.includes('<<<')
     && composedSplit.out.find(c => c.type === 'block-end')?.block?.text === 'Hello\n')
+
+  await recordStep(ctx, { turn: 6, step: 1 })
+  const tickedEnd = [text(0, 'Complete.'), textEnd(0, 'Complete.\n`<<<TURN_END>>>`'), stop()]
+  const composedTick = await drain(v3(loopRequest(), () => fb(loopRequest(), async function* inner() {
+    for (const chunk of tickedEnd) yield chunk
+  })))
+  check('backtick-wrapped marker through both wrappers: stripped, judged compliant, no injection',
+    composedTick.error === undefined
+    && composedTick.out.length === 3
+    && composedTick.out[0]?.type === 'text-delta' && composedTick.out[0].text === 'Complete.'
+    && composedTick.out[1]?.type === 'block-end' && composedTick.out[1].block?.text === 'Complete.\n'
+    && composedTick.out.every(chunk => JSON.stringify(chunk).includes(V3_TURN_END_MARKER) === false))
+
+  await recordStep(ctx, { turn: 6, step: 2 })
+  const tickedSplit = [text(0, 'Done `<<<'), text(0, 'TURN_END>>>`'), stop()]
+  const composedTickSplit = await drain(v3(loopRequest(), () => fb(loopRequest(), async function* inner() {
+    for (const chunk of tickedSplit) yield chunk
+  })))
+  check('backtick-wrapped marker split across deltas: held across chunks, stripped at finish, no injection',
+    composedTickSplit.error === undefined
+    && composedTickSplit.out.some(chunk => chunk.type === 'text-delta' && chunk.text === 'Done ')
+    && composedTickSplit.out.every(chunk => JSON.stringify(chunk).includes(V3_TURN_END_MARKER) === false)
+    && composedTickSplit.out.filter(isSyntheticBlock).length === 0)
+
+  await recordStep(ctx, { turn: 6, step: 3 })
+  const tickedMid = [text(0, 'use `<<<TURN_END>>>` inline later'), textEnd(0, 'use `<<<TURN_END>>>` inline later'), stop()]
+  const composedTickMid = await drain(v3(loopRequest(), () => fb(loopRequest(), async function* inner() {
+    for (const chunk of tickedMid) yield chunk
+  })))
+  check('inline backticked marker mention is not a closing: preserved untouched and still injected',
+    composedTickMid.error === undefined
+    && composedTickMid.out.slice(0, tickedMid.length).every((chunk, at) => JSON.stringify(chunk) === JSON.stringify(tickedMid[at]))
+    && composedTickMid.out.slice(tickedMid.length).filter(isSyntheticBlock).length === 1)
 
   await recordStep(ctx, { turn: 5, step: 2 })
   const calling = [...realToolCall(0, 'call-v3'), stop()]

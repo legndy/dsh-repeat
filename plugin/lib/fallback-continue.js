@@ -67,7 +67,7 @@
  * @module plugin/lib/fallback-continue
  */
 
-import { V3_TURN_END_MARKER } from './turn-end.js'
+import { V3_TURN_END_MARKER, endsWithClosingMarker } from './turn-end.js'
 
 /** The dedicated, side-effect-free recovery tool declared in every request. */
 export const RECOVERY_TOOL_NAME = 'turn_continue'
@@ -140,8 +140,9 @@ export const RECOVERY_TOOL_DESCRIPTION =
  * The FIXED three-layer protocol text carried by the recovery tool's result:
  * (1) the previous output did not end with the turn-end marker; (2) do NOT
  * call turn_continue directly; (3) if the work is complete, print the marker
- * alone on its own final line; (4) if tools are still needed, emit the needed
- * calls directly, batching allowed.
+ * alone on its own final line, as plain text (never backtick-wrapped — some
+ * models copy the code formatting from protocol documents); (4) if tools are
+ * still needed, emit the needed calls directly, batching allowed.
  * Wording freeze (docs spec): no "try again", no gateway/retry/attempt/
  * fallback counting, no infrastructure fault nouns.
  */
@@ -149,7 +150,7 @@ export function recoveryProtocolText() {
   return [
     'Protocol reminder: the previous output ended without a valid closing — it did not end with the turn-end marker.',
     `Do NOT call ${RECOVERY_TOOL_NAME} directly.`,
-    `If the work is complete, print ${V3_TURN_END_MARKER} alone on its own final line.`,
+    `If the work is complete, print ${V3_TURN_END_MARKER} alone on its own final line, as plain text — never wrapped in backticks or code formatting.`,
     'If tools are still needed, emit the required tool calls directly now; several calls may be emitted together in one batch.',
   ].join(' ')
 }
@@ -261,7 +262,7 @@ function hasClosingTurnEndMarker(textByIndex) {
   for (const [, text] of entries) {
     if (typeof text === 'string' && text.trim().length > 0) lastText = text
   }
-  return lastText.trimEnd().endsWith(V3_TURN_END_MARKER)
+  return endsWithClosingMarker(lastText)
 }
 
 export async function* wrapStreamForFallback(inner, env) {
