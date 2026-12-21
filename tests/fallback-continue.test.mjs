@@ -77,9 +77,11 @@ import {
   RECOVERY_CALL_ID_PREFIX,
   RECOVERY_RESULT_MARKER,
   RECOVERY_TOOL_DESCRIPTION,
+  TURN_END_TOOL_NAME,
   V3_TURN_END_MARKER,
   MAX_FALLBACK_SESSIONS,
   buildRecoveryToolDefinition,
+  buildTurnEndToolDefinition,
   judgeStepClosure,
   recordLoopStep,
   recoveryProtocolText,
@@ -304,6 +306,54 @@ section('F3: fallback budget counts injections only and errors the turn when exh
   check('a new turn resets the budget (fresh injection, 1/3)',
     freshTurn.error === undefined && freshTurn.out.length === incomplete.length + 3
     && ctx.logs.some(line => line.includes('turn=8 step=1') && line.includes('(1/3 this turn')))
+}
+
+section('F3b: the turn_end tool is an alternative closing channel (completion arm)')
+{
+  const ctx = guardCtx()
+  const incomplete = [text(0, 'still going'), stop()]
+  const turnEndCall = (index, id) => [
+    { type: 'block-start', index, blockType: 'tool-call' },
+    { type: 'tool-call-delta', index, id, name: TURN_END_TOOL_NAME, argumentsDelta: '{}' },
+    { type: 'block-end', index, block: { type: 'tool-call', id, name: TURN_END_TOOL_NAME, arguments: '{}' } },
+  ]
+
+  await recordStep(ctx, { turn: 20, step: 1 })
+  const declared = [...turnEndCall(0, 'call-close-1'), stop()]
+  const r1 = await runFallback(ctx, loopRequest({ tools: [RECOVERY_TOOL_NAME, 'turn_end', 'read'] }), declared)
+  check('a real turn_end call is a healthy step (arm set, no injection, passthrough)',
+    r1.error === undefined && r1.out.length === declared.length
+    && ctx.logs.some(line => line.includes('completion declared via turn_end')))
+
+  await recordStep(ctx, { turn: 20, step: 2 })
+  const r2 = await runFallback(ctx, loopRequest(), incomplete)
+  check('the next incomplete step after a declared completion: honored as a healthy stop (no injection)',
+    r2.error === undefined && r2.out.length === incomplete.length
+    && r2.out.every((chunk, at) => JSON.stringify(chunk) === JSON.stringify(incomplete[at]))
+    && ctx.logs.some(line => line.includes('honoring declared completion') && line.includes('no injection')))
+
+  await recordStep(ctx, { turn: 20, step: 3 })
+  const r3 = await runFallback(ctx, loopRequest(), incomplete)
+  check('the arm is consumed: a later incomplete step injects normally again (1/3)',
+    r3.error === undefined && r3.out.length === incomplete.length + 3
+    && ctx.logs.some(line => line.includes('turn=20 step=3') && line.includes('(1/3 this turn')))
+
+  await recordStep(ctx, { turn: 21, step: 1 })
+  const synthesizedShape = [...synthesizeRecoveryCall({ blockIndex: 0, callId: `${RECOVERY_CALL_ID_PREFIX}21-1-1` }), stop()]
+  const r4 = await runFallback(ctx, loopRequest(), incomplete)
+  check('a NEW turn clears the arm (fresh 1/3 injection despite the earlier declaration)',
+    r4.error === undefined && ctx.logs.some(line => line.includes('turn=21 step=1') && line.includes('(1/3 this turn')))
+
+  await recordStep(ctx, { turn: 22, step: 1 })
+  const fakeIdClose = [...[
+    { type: 'block-start', index: 0, blockType: 'tool-call' },
+    { type: 'tool-call-delta', index: 0, id: `${RECOVERY_CALL_ID_PREFIX}22-1-x`, name: TURN_END_TOOL_NAME, argumentsDelta: '{}' },
+    { type: 'block-end', index: 0, block: { type: 'tool-call', id: `${RECOVERY_CALL_ID_PREFIX}22-1-x`, name: TURN_END_TOOL_NAME, arguments: '{}' } },
+  ], stop()]
+  const r5 = await runFallback(ctx, loopRequest({ tools: [RECOVERY_TOOL_NAME, 'turn_end', 'read'] }), incomplete)
+  check('a turn_end call with the SYNTHETIC call-id prefix does NOT arm (injected continuation keeps judging)',
+    r5.error === undefined && r5.out.length === incomplete.length + 3
+    && !ctx.logs.some(line => line.includes('completion declared via turn_end') && line.includes('turn=22')))
 }
 
 section('F4: budget bound is configurable; one injection per step')

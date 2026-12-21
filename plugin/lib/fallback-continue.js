@@ -79,6 +79,15 @@ export const RECOVERY_CALL_ID_PREFIX = 'dgs-continue-'
 export const RECOVERY_RESULT_MARKER = '[dgs-continue-turn]'
 
 /**
+ * The turn-completion channel as a TOOL: a structured-output closing for
+ * models whose text sampling of the marker can fail (e.g. when the marker
+ * sequence is heavily "mentioned" by the surrounding conversation). Tool
+ * calls run through the function-calling pathway and are unaffected by that
+ * failure mode, so the protocol offers this as an equally valid closing.
+ */
+export const TURN_END_TOOL_NAME = 'turn_end'
+
+/**
  * The per-session fallback state table's hard cap (one constant, one place).
  * Eviction is LRU-by-last-touch and happens only before a new registration.
  */
@@ -114,6 +123,7 @@ export function recordLoopStep(state, sessionId, { turn, step }) {
     if (existing.turn !== turn) {
       existing.injections = 0
       existing.judgedSteps.clear() // old-turn judged steps die with the turn
+      existing.completionArmed = false // a new turn starts with a clean slate
     }
     existing.turn = turn
     existing.step = step
@@ -126,7 +136,7 @@ export function recordLoopStep(state, sessionId, { turn, step }) {
     if (oldest === undefined) break
     sessions.delete(oldest)
   }
-  sessions.set(sessionId, { turn, step, injections: 0, judgedSteps: new Set() })
+  sessions.set(sessionId, { turn, step, injections: 0, judgedSteps: new Set(), completionArmed: false })
 }
 
 /**
@@ -135,6 +145,13 @@ export function recordLoopStep(state, sessionId, { turn, step }) {
  */
 export const RECOVERY_TOOL_DESCRIPTION =
   'Internal continuation-protocol handshake channel (system-invoked only). Do NOT call this tool yourself; it performs no action and changes no state.'
+
+/**
+ * Neutral description for the completion channel. Calling it IS the closing
+ * action; the tool itself does nothing else.
+ */
+export const TURN_END_TOOL_DESCRIPTION =
+  'Turn-completion channel of the closing protocol: call this tool (no arguments) when you plan to end the turn and printing the closing marker is not possible. It records the completion; the turn ends with it.'
 
 /**
  * The FIXED three-layer protocol text carried by the recovery tool's result:
@@ -151,6 +168,7 @@ export function recoveryProtocolText() {
     'Protocol reminder: the previous output ended without a valid closing — it did not end with the turn-end marker.',
     `Do NOT call ${RECOVERY_TOOL_NAME} directly.`,
     `If the work is complete, print ${V3_TURN_END_MARKER} alone on its own final line, as plain text — never wrapped in backticks or code formatting.`,
+    `If printing the marker fails, call the ${TURN_END_TOOL_NAME} tool instead (no arguments) — it is an equally valid ending.`,
     'If tools are still needed, emit the required tool calls directly now; several calls may be emitted together in one batch.',
   ].join(' ')
 }
@@ -180,6 +198,38 @@ export function buildRecoveryToolDefinition() {
       },
       render() {
         return [{ type: 'text', text: `${RECOVERY_RESULT_MARKER} ${recoveryProtocolText()}` }]
+      },
+    },
+  }
+}
+
+/** The canonical value returned by the completion tool. */
+const TURN_END_VALUE = Object.freeze({ protocol: 'turn-end' })
+
+/**
+ * The completion tool definition (dsh-tools ToolDefinition shape): no side
+ * effects, no host binding, no approval surface — a fixed protocol answer.
+ * Calling it is the closing action; the wrapper treats the following step's
+ * plain closure as a healthy stop (completionArmed on the session shard).
+ */
+export function buildTurnEndToolDefinition() {
+  return {
+    name: TURN_END_TOOL_NAME,
+    description: TURN_END_TOOL_DESCRIPTION,
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+    host: 'independent',
+    async execute() {
+      return structuredClone(TURN_END_VALUE)
+    },
+    output: {
+      schema: {
+        type: 'object',
+        properties: { protocol: { type: 'string' } },
+        required: ['protocol'],
+        additionalProperties: false,
+      },
+      render() {
+        return [{ type: 'text', text: 'Turn completion recorded. Do not repeat this call; if tools are still needed, emit them directly.' }]
       },
     },
   }
@@ -272,6 +322,7 @@ export async function* wrapStreamForFallback(inner, env) {
   // authoritative full text, exactly like DSH's own marker stripper treats it.
   const textByIndex = new Map()
   const toolCallIndexes = new Set()
+  let realTurnEndCall = false // a REAL model-issued turn_end call (not synthetic)
   let finishChunk
   let sawFinish = false
   let maxIndex = -1
@@ -285,7 +336,12 @@ export async function* wrapStreamForFallback(inner, env) {
         }
         break
       case 'block-end':
-        if (chunk.block?.type === 'tool-call') toolCallIndexes.add(index)
+        if (chunk.block?.type === 'tool-call') {
+          toolCallIndexes.add(index)
+          if (chunk.block.name === TURN_END_TOOL_NAME && !String(chunk.block.id ?? '').startsWith(RECOVERY_CALL_ID_PREFIX)) {
+            realTurnEndCall = true
+          }
+        }
         else if (chunk.block?.type === 'text' && typeof chunk.block.text === 'string') {
           textByIndex.set(index, chunk.block.text)
         }
@@ -295,6 +351,9 @@ export async function* wrapStreamForFallback(inner, env) {
         break
       case 'tool-call-delta':
         toolCallIndexes.add(index)
+        if (chunk.name === TURN_END_TOOL_NAME && !String(chunk.id ?? '').startsWith(RECOVERY_CALL_ID_PREFIX)) {
+          realTurnEndCall = true
+        }
         break
       case 'finish':
         sawFinish = true
@@ -311,12 +370,34 @@ export async function* wrapStreamForFallback(inner, env) {
     if (env.signal?.aborted === true) return // user cancel/abort: never injected
     const finishKind = finishChunk?.reason?.kind
     if (finishKind === 'error' || finishKind === 'aborted') return // DSH retry path
+    if (realTurnEndCall && !String(env.sessionId).startsWith('')) {
+      // The model closed via the completion TOOL: arm the shard so the next
+      // step's plain closure is honored as a healthy stop (the model cannot
+      // re-print a marker it never could sample). Runs BEFORE the verdict
+      // gate: a turn_end step is a real-tool-call step and would otherwise
+      // exit as healthy without ever arming the completion channel.
+      const shard = state?.fallbackSessions?.get(env.sessionId)
+      if (shard !== undefined) {
+        shard.completionArmed = true
+        touchFallbackSession(state, env.sessionId)
+        log('info', `turn-end: completion declared via ${TURN_END_TOOL_NAME} (turn=${shard.turn} step=${shard.step}) — the next plain closure ends the turn`)
+      }
+    }
     const verdict = judgeStepClosure({
       finishKind,
       sawFinish,
       hasToolCall: toolCallIndexes.size > 0,
       endMarker: hasClosingTurnEndMarker(textByIndex),
     })
+    const shardEarly = state?.fallbackSessions?.get(env.sessionId)
+    if (realTurnEndCall && shardEarly !== undefined) {
+      // The model closed via the completion TOOL: arm the shard so the next
+      // step's plain closure is honored as a healthy stop (the model cannot
+      // re-print a marker it never could sample). One arm per declaration.
+      shardEarly.completionArmed = true
+      touchFallbackSession(state, env.sessionId)
+      log('info', `turn-end: completion declared via ${TURN_END_TOOL_NAME} (turn=${shardEarly.turn} step=${shardEarly.step}) — the next plain closure ends the turn`)
+    }
     if (verdict === undefined) return
     // The per-session shard recorded by the pre-step seam for THIS session:
     // latest step position, this turn's injection count, this turn's judged
@@ -333,6 +414,15 @@ export async function* wrapStreamForFallback(inner, env) {
     // Judging a continuation stream is a touch: refresh the LRU order before
     // any per-shard decision.
     touchFallbackSession(state, env.sessionId)
+    if (shard.completionArmed === true) {
+      // The previous step declared completion via the turn_end tool: this
+      // step's plain closure IS the model's way of finishing — honor it as a
+      // healthy stop (no injection, no budget error), consume the arm, and
+      // let DSH's native loop end the turn.
+      shard.completionArmed = false
+      log('info', `turn-end: honoring declared completion — plain closure accepted as a healthy stop (turn=${shard.turn} step=${shard.step}; no injection)`)
+      return
+    }
     if (shard.judgedSteps.has(shard.step)) return // at most one injection per step
     const used = shard.injections
     if (used >= env.maxPerTurn) {

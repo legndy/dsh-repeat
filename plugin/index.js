@@ -138,7 +138,9 @@ import {
 } from './lib/turn-end.js'
 import {
   RECOVERY_TOOL_NAME,
+  TURN_END_TOOL_NAME,
   buildRecoveryToolDefinition,
+  buildTurnEndToolDefinition,
   recordLoopStep,
   wrapStreamForFallback,
 } from './lib/fallback-continue.js'
@@ -361,6 +363,7 @@ export function apply(ctx, config) {
     'terminal_read', 'terminal_send', 'terminal_signal',
     'user_terminal_read', 'ask_user_question',
     RECOVERY_TOOL_NAME, // the recovery call's repeat is the protocol working, never a replay candidate
+    TURN_END_TOOL_NAME, // the completion call's repeat is the protocol working, never a replay candidate
   ]
   const replayIncludePatterns = WildcardArray(cfg.replayInclude, ['*'])
   const replayExcludePatterns = WildcardArray(readLive(cfg.replayExclude, undefined), defaultReplayExclude)
@@ -563,6 +566,7 @@ export function apply(ctx, config) {
   // next call without a remount); the include patterns stay boot-fixed.
   const tracked = (toolName) =>
     toolName !== RECOVERY_TOOL_NAME
+    && toolName !== TURN_END_TOOL_NAME
     && matchAny(replayIncludePatterns, toolName) && !matchAny(liveReplayExcludePatterns(), toolName)
   const isCardTool = (toolName) => matchAny(cardPatterns, toolName)
   const isFingerprintTool = (toolName) => matchAny(fingerprintPatterns, toolName)
@@ -1569,6 +1573,7 @@ export function apply(ctx, config) {
   // gates on the live engagement — disengaged it is a byte-identical
   // passthrough.
   let fallbackToolDispose = undefined
+  let fallbackTurnEndToolDispose = undefined
   let fallbackWrapperReady = true
   /** Whether the injection machinery was installed at all (structural). */
   const fallbackStructuralOk = () => v3SectionReady && v3StripperReady && fallbackWrapperReady
@@ -1589,10 +1594,20 @@ export function apply(ctx, config) {
       try {
         if (typeof ctx.tools?.register !== 'function') throw new Error('ctx.tools.register unavailable')
         fallbackToolDispose = ctx.tools.register(buildRecoveryToolDefinition())
+        try {
+          fallbackTurnEndToolDispose = ctx.tools.register(buildTurnEndToolDefinition())
+        } catch (error) {
+          // Atomic pair: the completion tool failing to register rolls the
+          // recovery tool back, so the declaration surface never shows a
+          // half-assembled protocol (one retry heals both or neither).
+          try { fallbackToolDispose?.() } catch { /* retried wholesale */ }
+          fallbackToolDispose = undefined
+          throw error
+        }
         fallbackEnabled = true
         fallbackAssemblyError = null
         fallbackAssemblyFailureLogged = null
-        log('info', `fallback: recovery tool registered (${trigger}) — active for subsequent requests`)
+        log('info', `fallback: recovery tool registered (${trigger}) — active for subsequent requests (completion tool rides along)`)
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         fallbackAssemblyError = `registration failed: ${message}`
@@ -1621,11 +1636,24 @@ export function apply(ctx, config) {
         if (trigger !== 'retry' && trigger !== 'pre-step') scheduleFallbackAssemblyRetry()
         return
       }
+      try {
+        fallbackTurnEndToolDispose?.()
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        fallbackAssemblyError = `completion-tool disposal failed: ${message}`
+        if (fallbackAssemblyFailureLogged !== fallbackAssemblyError) {
+          fallbackAssemblyFailureLogged = fallbackAssemblyError
+          log('warn', `fallback: completion tool disposal failed (${message}) — stale declaration may remain until a retry succeeds; retrying on the next step`)
+        }
+        if (trigger !== 'retry' && trigger !== 'pre-step') scheduleFallbackAssemblyRetry()
+        return
+      }
+      fallbackTurnEndToolDispose = undefined
       fallbackToolDispose = undefined
       fallbackEnabled = false
       fallbackAssemblyError = null
       fallbackAssemblyFailureLogged = null
-      log('info', `fallback: recovery tool unregistered (${trigger}) — absent from subsequent requests; no recording, no injection`)
+      log('info', `fallback: recovery tool unregistered (${trigger}) — absent from subsequent requests (completion tool too); no recording, no injection`)
     }
   }
   /**
@@ -1685,7 +1713,7 @@ export function apply(ctx, config) {
       log('info', `fallback continuation inactive: recovery tool not registered (${reasons.join(', ')}) — switching it on re-registers without a remount`)
     }
   } else {
-    log('info', 'reminder: if @deepseek-ai/dsh-repeat-tool-reminder is active, add "turn_continue" to its config.exclude to prevent false repeat warnings (see docs/DEPLOY.md)')
+    log('info', 'reminder: if @deepseek-ai/dsh-repeat-tool-reminder is active, add "turn_continue" and "turn_end" to its config.exclude to prevent false repeat warnings (see docs/DEPLOY.md)')
   }
 
   log('info', `active: replayAfter=${replayAfter} mode=${replayMode} reanchorAfter=${reanchorAfter} destructiveGuard=${destructiveGuard} cardAnswerReplay=${cardAnswerReplay}@${cardAnswerSimilarity} labelMap=${cardLabelMapping}@${cardLabelMapSimilarity} staleWriteHint=${staleWriteHint} readReplay=${readReplayMode}@${readReplayWindowMs} receiptCheck=${receiptCheck}(operator-only) sideEffect=${sideEffectPolicy}@${sideEffectFoldWindowMs}ms turnEnd=on fallback=${fallbackEnabled}@${fallbackMaxPerTurn}/turn envDisable=${process.env.DGS_DISABLE === '1'}`)
@@ -1757,6 +1785,7 @@ export { V3_TURN_END_MARKER } from './lib/turn-end.js'
 export {
   RECOVERY_TOOL_NAME, RECOVERY_CALL_ID_PREFIX, RECOVERY_RESULT_MARKER,
   RECOVERY_TOOL_DESCRIPTION, recoveryProtocolText, buildRecoveryToolDefinition,
+  TURN_END_TOOL_NAME, TURN_END_TOOL_DESCRIPTION, buildTurnEndToolDefinition,
   MAX_FALLBACK_SESSIONS, recordLoopStep, touchFallbackSession,
   judgeStepClosure, synthesizeRecoveryCall, wrapStreamForFallback,
 } from './lib/fallback-continue.js'
