@@ -8,7 +8,7 @@ DSH（DeepSeek Harness）profile 级插件：按 agent 记录工具调用与结�
 - **其他护栏**：写文件变更指纹、卡片待决防重与已答卡片变体回放（含模糊选项映射）、破坏性近重复警告/拦截、re-anchor 升级告警、失败写入 `stale-write-suspected` 提示。
 - **缺口看门狗（干净视角）**：以最终 `llm/stream` 请求的 `options.messages` 为唯一对照面判定已结算结果是否缺失；**零上下文写入**，只做操作者侧日志与连续老化告警。
 - **`<<<TURN_END>>>` 协议（常驻）**：系统提示词注册中性收尾约定，`llm/stream` 跨 chunk 剥除标记，`agent/turn-stopping` 只记录遵从率（不发 user-role steer）。
-- **残缺续走（`turn_continue`）**：步收口明确残缺（无工具调用且无 `TURN_END`、声称有调用但未装配）时，在输出流尾合成一次 `turn_continue` 工具调用，以固定三层中性协议提示拉起下一步；显式 `max-tokens` 截断交还 DSH 原生处理，不被拉起。按回合限次（默认 3），耗尽后以 DSH 错误收场。该工具硬隔离于所有按工具名筛选的护栏之外，会话状态存于有界 LRU 表（512 会话）。设计见 `../docs/CLEAN-VIEW-WATCHDOG.md`；**安装必配**：把 `turn_continue` 合并进 `@deepseek-ai/dsh-repeat-tool-reminder` 的 `config.exclude`（合并方式见 `../docs/DEPLOY.md`）。
+- **残缺续走（`turn_continue` + `turn_end`）**：步收口明确残缺（无工具调用且无 `TURN_END`、声称有调用但未装配）时，在输出流尾合成一次 `turn_continue` 工具调用拉起下一步；恢复文案确定性地指示调用完成工具 `turn_end` 收尾（不再重试标记——标记采样失败对模型零感知），下一步的普通收尾即健康停止。显式 `max-tokens` 截断交还 DSH 原生处理，不被拉起。按回合限次（默认 3），耗尽后以 DSH 错误收场。两工具硬隔离于所有按工具名筛选的护栏之外，会话状态存于有界 LRU 表（512 会话）。设计见 `../docs/CLEAN-VIEW-WATCHDOG.md`；**安装必配**：把 `turn_continue` 合并进 `@deepseek-ai/dsh-repeat-tool-reminder` 的 `config.exclude`（合并方式见 `../docs/DEPLOY.md`）。
 
 ## 操作者侧信号
 

@@ -77,9 +77,11 @@ import {
   RECOVERY_CALL_ID_PREFIX,
   RECOVERY_RESULT_MARKER,
   RECOVERY_TOOL_DESCRIPTION,
+  TURN_END_TOOL_NAME,
   V3_TURN_END_MARKER,
   MAX_FALLBACK_SESSIONS,
   buildRecoveryToolDefinition,
+  buildTurnEndToolDefinition,
   judgeStepClosure,
   recordLoopStep,
   recoveryProtocolText,
@@ -227,6 +229,8 @@ section('F2: healthy shapes never trigger')
     ['marker-compliant stop', record => record, [text(0, 'All done.'), textEnd(0, 'All done.\n<<<TURN_END>>>'), stop()]],
     ['real tool call, no marker', record => record, [...realToolCall(0, 'call-real-1'), stop()]],
     ['marker split across deltas', record => record, [text(0, 'done <<'), text(0, '<TURN_END>>>'), stop()]],
+    ['backtick-wrapped marker close', record => record, [text(0, 'All done.'), textEnd(0, 'All done.\n`<<<TURN_END>>>`'), stop()]],
+    ['backtick-wrapped marker split across deltas', record => record, [text(0, 'done `<<<'), text(0, 'TURN_END>>>`'), stop()]],
   ]
   let stepNo = 0
   for (const [label, , chunks] of cases) {
@@ -302,6 +306,62 @@ section('F3: fallback budget counts injections only and errors the turn when exh
   check('a new turn resets the budget (fresh injection, 1/3)',
     freshTurn.error === undefined && freshTurn.out.length === incomplete.length + 3
     && ctx.logs.some(line => line.includes('turn=8 step=1') && line.includes('(1/3 this turn')))
+}
+
+section('F3b: the turn_end tool is an alternative closing channel (completion arm)')
+{
+  const ctx = guardCtx()
+  const incomplete = [text(0, 'still going'), stop()]
+  const turnEndCall = (index, id) => [
+    { type: 'block-start', index, blockType: 'tool-call' },
+    { type: 'tool-call-delta', index, id, name: TURN_END_TOOL_NAME, argumentsDelta: '{}' },
+    { type: 'block-end', index, block: { type: 'tool-call', id, name: TURN_END_TOOL_NAME, arguments: '{}' } },
+  ]
+
+  await recordStep(ctx, { turn: 20, step: 1 })
+  const declared = [...turnEndCall(0, 'call-close-1'), stop()]
+  const r1 = await runFallback(ctx, loopRequest({ tools: [RECOVERY_TOOL_NAME, 'turn_end', 'read'] }), declared)
+  check('a real turn_end call is a healthy step (arm set, no injection, passthrough)',
+    r1.error === undefined && r1.out.length === declared.length
+    && ctx.logs.some(line => line.includes('completion declared via turn_end')))
+
+  await recordStep(ctx, { turn: 20, step: 2 })
+  const r2 = await runFallback(ctx, loopRequest(), incomplete)
+  check('the next incomplete step after a declared completion: honored as a healthy stop (no injection)',
+    r2.error === undefined && r2.out.length === incomplete.length
+    && r2.out.every((chunk, at) => JSON.stringify(chunk) === JSON.stringify(incomplete[at]))
+    && ctx.logs.some(line => line.includes('honoring declared completion') && line.includes('no injection')))
+
+  // A re-delivered attempt of the SAME honored step must not be judged again:
+  // the arm is already consumed, so a second verdict would wrongly inject.
+  const r2b = await runFallback(ctx, loopRequest(), incomplete)
+  check('the SAME honored step re-delivered: the judgedSteps mark prevents a second verdict (no injection)',
+    r2b.error === undefined && r2b.out.length === incomplete.length
+    && r2b.out.every((chunk, at) => JSON.stringify(chunk) === JSON.stringify(incomplete[at]))
+    && !ctx.logs.some(line => line.includes('fallback: injected') && line.includes('turn=20 step=2)')))
+
+  await recordStep(ctx, { turn: 20, step: 3 })
+  const r3 = await runFallback(ctx, loopRequest(), incomplete)
+  check('the arm is consumed: a later incomplete step injects normally again (1/3)',
+    r3.error === undefined && r3.out.length === incomplete.length + 3
+    && ctx.logs.some(line => line.includes('turn=20 step=3') && line.includes('(1/3 this turn')))
+
+  await recordStep(ctx, { turn: 21, step: 1 })
+  const synthesizedShape = [...synthesizeRecoveryCall({ blockIndex: 0, callId: `${RECOVERY_CALL_ID_PREFIX}21-1-1` }), stop()]
+  const r4 = await runFallback(ctx, loopRequest(), incomplete)
+  check('a NEW turn clears the arm (fresh 1/3 injection despite the earlier declaration)',
+    r4.error === undefined && ctx.logs.some(line => line.includes('turn=21 step=1') && line.includes('(1/3 this turn')))
+
+  await recordStep(ctx, { turn: 22, step: 1 })
+  const fakeIdClose = [...[
+    { type: 'block-start', index: 0, blockType: 'tool-call' },
+    { type: 'tool-call-delta', index: 0, id: `${RECOVERY_CALL_ID_PREFIX}22-1-x`, name: TURN_END_TOOL_NAME, argumentsDelta: '{}' },
+    { type: 'block-end', index: 0, block: { type: 'tool-call', id: `${RECOVERY_CALL_ID_PREFIX}22-1-x`, name: TURN_END_TOOL_NAME, arguments: '{}' } },
+  ], stop()]
+  const r5 = await runFallback(ctx, loopRequest({ tools: [RECOVERY_TOOL_NAME, 'turn_end', 'read'] }), incomplete)
+  check('a turn_end call with the SYNTHETIC call-id prefix does NOT arm (injected continuation keeps judging)',
+    r5.error === undefined && r5.out.length === incomplete.length + 3
+    && !ctx.logs.some(line => line.includes('completion declared via turn_end') && line.includes('turn=22')))
 }
 
 section('F4: budget bound is configurable; one injection per step')
@@ -483,6 +543,39 @@ section('F7: v3 stripper wraps the fallback wrapper; both behaviors intact')
     composedSplit.error === undefined
     && !splitDeltas.includes('<<<')
     && composedSplit.out.find(c => c.type === 'block-end')?.block?.text === 'Hello\n')
+
+  await recordStep(ctx, { turn: 6, step: 1 })
+  const tickedEnd = [text(0, 'Complete.'), textEnd(0, 'Complete.\n`<<<TURN_END>>>`'), stop()]
+  const composedTick = await drain(v3(loopRequest(), () => fb(loopRequest(), async function* inner() {
+    for (const chunk of tickedEnd) yield chunk
+  })))
+  check('backtick-wrapped marker through both wrappers: stripped, judged compliant, no injection',
+    composedTick.error === undefined
+    && composedTick.out.length === 3
+    && composedTick.out[0]?.type === 'text-delta' && composedTick.out[0].text === 'Complete.'
+    && composedTick.out[1]?.type === 'block-end' && composedTick.out[1].block?.text === 'Complete.\n'
+    && composedTick.out.every(chunk => JSON.stringify(chunk).includes(V3_TURN_END_MARKER) === false))
+
+  await recordStep(ctx, { turn: 6, step: 2 })
+  const tickedSplit = [text(0, 'Done `<<<'), text(0, 'TURN_END>>>`'), stop()]
+  const composedTickSplit = await drain(v3(loopRequest(), () => fb(loopRequest(), async function* inner() {
+    for (const chunk of tickedSplit) yield chunk
+  })))
+  check('backtick-wrapped marker split across deltas: held across chunks, stripped at finish, no injection',
+    composedTickSplit.error === undefined
+    && composedTickSplit.out.some(chunk => chunk.type === 'text-delta' && chunk.text === 'Done ')
+    && composedTickSplit.out.every(chunk => JSON.stringify(chunk).includes(V3_TURN_END_MARKER) === false)
+    && composedTickSplit.out.filter(isSyntheticBlock).length === 0)
+
+  await recordStep(ctx, { turn: 6, step: 3 })
+  const tickedMid = [text(0, 'use `<<<TURN_END>>>` inline later'), textEnd(0, 'use `<<<TURN_END>>>` inline later'), stop()]
+  const composedTickMid = await drain(v3(loopRequest(), () => fb(loopRequest(), async function* inner() {
+    for (const chunk of tickedMid) yield chunk
+  })))
+  check('inline backticked marker mention is not a closing: preserved untouched and still injected',
+    composedTickMid.error === undefined
+    && composedTickMid.out.slice(0, tickedMid.length).every((chunk, at) => JSON.stringify(chunk) === JSON.stringify(tickedMid[at]))
+    && composedTickMid.out.slice(tickedMid.length).filter(isSyntheticBlock).length === 1)
 
   await recordStep(ctx, { turn: 5, step: 2 })
   const calling = [...realToolCall(0, 'call-v3'), stop()]

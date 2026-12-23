@@ -1,0 +1,18 @@
+event: message_start
+data: {"type": "message_start", "message": {"id": "msg_c9ff5de1-2a0b-4e32-96ce-7f2737d0bff8", "type": "message", "role": "assistant", "content": [], "model": "glm-5.3-flash", "stop_reason": null, "stop_sequence": null, "usage": {"input_tokens": 0, "output_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}}}
+
+event: content_block_start
+data: {"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "call_cd6b8c7320684816975355f2", "name": "pwsh", "input": {}}}
+
+event: content_block_delta
+data: {"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": "{\"command\":\"\\\"=== rerun closing analysis (all proxy captures) ===\\\"\\nnode D:\\\\bst\\\\\u65b9\u6848\\\\\u95ee\u9898\u5206\u6790\\\\6v\\\\dsh-repeat\\\\.tmp\\\\gw-log-analysis.cjs\\n\\\"\\\"\\n\\\"=== stabilizer log: turn_end / completion lines (any live tool usage?) ===\\\"\\nSelect-String -Path 'C:\\\\Users\\\\ZhaoHan.Xue\\\\.dsh\\\\logs\\\\dsh-gateway-stabilizer.log' -Pattern 'turn_end|completion declared|turn_end tool' | ForEach-Object { $_.Line }\\n\\\"(no output above = zero live turn_end calls so far)\\\"\\n\\\"\\\"\\n\\\"=== proxy raw SSE: any model-issued turn_end tool_use block? ===\\\"\\n$hit = Select-String -Path 'C:\\\\Users\\\\ZhaoHan.Xue\\\\dsh-gw-log\\\\*.res.txt' -Pattern '\\\"name\\\":\\\\s*\\\"turn_end\\\"' | Select-Object -First 5\\nif ($hit) { $hit | ForEach-Object { Split-Path $_.Path -Leaf } } else { \\\"(none \u2014 turn_end never called live through the gateway)\\\" }\\n\\\"\\\"\\n\\\"=== stabilizer log tail ===\\\"\\nGet-Content 'C:\\\\Users\\\\ZhaoHan.Xue\\\\.dsh\\\\logs\\\\dsh-gateway-stabilizer.log' -Tail 6\",\"description\":\"Verify last turn closing and search live turn_end usage\",\"timeoutMs\":180000,\"workdir\":\"D:\\\\bst\\\\\u65b9\u6848\\\\\u95ee\u9898\u5206\u6790\\\\6v\\\\dsh-repeat\"}"}}
+
+event: content_block_stop
+data: {"type": "content_block_stop", "index": 0}
+
+event: message_delta
+data: {"type": "message_delta", "delta": {"stop_reason": "tool_use", "stop_sequence": null}, "usage": {"input_tokens": 4530, "output_tokens": 321, "cache_read_input_tokens": 117952}}
+
+event: message_stop
+data: {"type": "message_stop"}
+

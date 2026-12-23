@@ -66,6 +66,7 @@
 ## 参与维护的小提示
 
 改动任何 `.md` 文档前，麻烦先读一下 [docs/DOC-CONVENTIONS.md](docs/DOC-CONVENTIONS.md)。
+凡要下「改不了 / 做不到」的结论，先读 [docs/INFEASIBILITY-RULE.md](docs/INFEASIBILITY-RULE.md)——无证据的不可行结论按噪音处理。
 
 ## 许可
 
